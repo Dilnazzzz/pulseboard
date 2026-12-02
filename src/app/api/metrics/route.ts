@@ -6,8 +6,8 @@ import { waitingWhere } from '@/lib/ingest/decide'
 export const dynamic = 'force-dynamic'
 
 // GET /api/metrics — operational metrics for the ingest pipeline and stores.
-// Distinct from the product analytics dashboard: this is about the health of
-// the system itself (ingest throughput, rejection/dedup rate, table size).
+// Distinct from the morning briefing: this is about the health of the system
+// itself (ingest throughput, rejection rate, reports still waiting).
 export async function GET() {
   const ch = getClickHouseClient()
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000)

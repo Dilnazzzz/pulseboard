@@ -4,12 +4,12 @@
 
 A morning briefing for a product. It says how many people used the app yesterday, where signup fell behind a normal day, whether a visitor who later made an account still counts as one person, and which reports never landed. Those sentences stay true when the app retries, when someone signs up, and as the history grows.
 
-![Overview dashboard](docs/dashboard.png)
+![Morning briefing](docs/briefing.png)
 
 <table>
   <tr>
-    <td><img src="docs/funnels.png" alt="Funnel conversion" /></td>
-    <td><img src="docs/explorer.png" alt="Event explorer" /></td>
+    <td><img src="docs/person.png" alt="One person, counted once" /></td>
+    <td><img src="docs/funnels.png" alt="Where people stop" /></td>
   </tr>
 </table>
 
@@ -20,7 +20,7 @@ Node/Web SDK ──▶ POST /api/events ──▶ ┌─ Postgres (Prisma): idem
    (typed)        Zod validation      └─ ClickHouse: raw events (source of truth)
                   + idempotency                     │
                                                     ▼
-                                         Next.js dashboard: DAU/WAU · top events · funnels · explorer
+                                         PulseBoard: yesterday · one person · where people stop · reports waiting
 ```
 
 Events are written only to ClickHouse (the analytical source of truth) while Postgres holds transactional config — ingest requests (for idempotency), event definitions, identity aliases, funnel configs, and saved reports. The split is deliberate: ClickHouse serves fast columnar aggregation over billions of rows; Postgres serves the relational config the app mutates.
@@ -51,7 +51,7 @@ npm run dev                   # http://localhost:3000
 npm run demo:seed             # generate ~30 days of realistic demo events
 ```
 
-Open the dashboard and you'll see live DAU/WAU, a signup funnel with real cohort drop-off, and a browsable event stream.
+Open PulseBoard and you'll see yesterday's people, where signup stalled, and any report that never landed.
 
 ## Tech
 
