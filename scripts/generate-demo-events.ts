@@ -1,5 +1,8 @@
 import 'dotenv/config'
 import { env } from '@/lib/env'
+import { prisma } from '@/lib/db/prisma'
+import { normalizeEvent } from '@/lib/contracts/event'
+import { toStored } from '@/lib/ingest/stored'
 
 type Event = {
   eventName: string
@@ -39,6 +42,26 @@ async function main() {
   const at = (day: Date, ms: number) => new Date(day.getTime() + ms).toISOString()
 
   const all: Event[] = []
+  const linked: { anonymousId: string; userId: string }[] = []
+  // A few people started as visitors yesterday, then made an account.
+  // The briefing should count each of them once.
+  const yesterdayNoon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1, 15, 0, 0))
+  for (let i = 0; i < 8; i++) {
+    const anonymousId = `anon_visit_${i + 1}`
+    const userId = `user_linked_${i + 1}`
+    const started = new Date(yesterdayNoon.getTime() + i * 60_000).toISOString()
+    all.push({ eventName: 'signup_started', anonymousId, source: 'web', timestamp: started })
+    if (i < 5) {
+      linked.push({ anonymousId, userId })
+      all.push({
+        eventName: 'signup_completed',
+        userId,
+        source: 'web',
+        timestamp: new Date(yesterdayNoon.getTime() + i * 60_000 + 30_000).toISOString(),
+      })
+    }
+  }
+
   for (const u of users) {
     const signupDate = new Date(now.getTime() - u.signupDay * 86400_000)
     const session = crypto.randomUUID()
@@ -77,27 +100,75 @@ async function main() {
   const runId = Date.now().toString(36)
   console.log(`Sending ${all.length} events ...`)
   const batchSize = 50
+  const sent: { batch: Event[]; idempotencyKey: string }[] = []
+  const headers = {
+    'Content-Type': 'application/json',
+    'Authorization': `Bearer ${env.INGEST_API_KEY}`,
+  }
   for (let i = 0; i < all.length; i += batchSize) {
     const batch = all.slice(i, i + batchSize)
     const idempotencyKey = `demo_${runId}_${i}`
     const res = await fetch(env.NEXT_PUBLIC_PULSEBOARD_INGEST_URL, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${env.INGEST_API_KEY}`
-      },
-      body: JSON.stringify({ events: batch, idempotencyKey })
+      headers,
+      body: JSON.stringify({ events: batch, idempotencyKey }),
     })
     if (!res.ok) {
       console.error('Batch failed', i, await res.text())
       break
     }
+    sent.push({ batch, idempotencyKey })
   }
+
+  // Send two reports again. The briefing should say they were counted once.
+  for (const again of sent.slice(0, 2)) {
+    const res = await fetch(env.NEXT_PUBLIC_PULSEBOARD_INGEST_URL, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ events: again.batch, idempotencyKey: again.idempotencyKey }),
+    })
+    if (!res.ok) console.error('Replay failed', await res.text())
+  }
+
+  const identifyUrl = new URL('/api/identify', env.NEXT_PUBLIC_PULSEBOARD_INGEST_URL)
+  for (const link of linked) {
+    const res = await fetch(identifyUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(link),
+    })
+    if (!res.ok) console.error('Identify failed', link.anonymousId, await res.text())
+  }
+
+  // One report that never landed, so the home screen has something to send again.
+  const missed = toStored(normalizeEvent({
+    eventName: 'signup_completed',
+    userId: 'user_recovered',
+    source: 'mobile',
+    timestamp: yesterdayNoon.toISOString(),
+    properties: { plan: 'free' },
+  }, `demo_${runId}_unsent`, 0))
+  await prisma.ingestRequest.create({
+    data: {
+      idempotencyKey: `demo_${runId}_unsent`,
+      status: 'REJECTED',
+      reason: 'The app timed out before the report could be saved',
+      eventName: missed.event_name,
+      userId: missed.user_id,
+      timestamp: new Date(missed.timestamp),
+      eventCount: 1,
+      payload: [missed],
+    },
+  })
+
   console.log('Demo generation complete')
+  console.log('Open the home page. One report is waiting, and Send again will land it.')
+  await prisma.$disconnect()
 }
 
-main().catch((e) => {
+main().catch(async (e) => {
   console.error(e)
+  await prisma.$disconnect()
   process.exit(1)
 })
 

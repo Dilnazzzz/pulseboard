@@ -23,7 +23,8 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
   const top = await getTopEvents({ from, to, limit: 20 })
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-medium">Events</h2>
+      <h2 className="text-xl font-medium">Actions</h2>
+      <p className="text-gray-700">What people did most. Each action is counted once, even if the app sent it twice.</p>
       <div className="text-sm text-gray-600">Range: {from.toISOString()} → {to.toISOString()}</div>
       <table className="w-full text-sm">
         <thead>

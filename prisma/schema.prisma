@@ -7,12 +7,6 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum IngestStatus {
-  ACCEPTED
-  DUPLICATE
-  REJECTED
-}
-
 model EventDefinition {
   id        String   @id @default(cuid())
   name      String   @unique
@@ -20,15 +14,32 @@ model EventDefinition {
 }
 
 model IngestRequest {
-  id              String       @id @default(cuid())
-  idempotencyKey  String?      @unique
-  receivedAt      DateTime     @default(now())
-  status          IngestStatus
+  id              String    @id @default(cuid())
+  idempotencyKey  String?   @unique
+  receivedAt      DateTime  @default(now())
+  status          String
   reason          String?
   eventName       String
   userId          String?
   anonymousId     String?
   timestamp       DateTime
+  payload         Json?
+  eventCount      Int       @default(0)
+  claimToken      String?
+  claimedAt       DateTime?
+
+  @@index([status])
+}
+
+// One line each time a report is saved, recognized as a repeat, rejected, or sent again.
+model IngestReceipt {
+  id        String   @id @default(cuid())
+  ingestId  String
+  outcome   String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([outcome, createdAt])
 }
 
 // Identity stitching: when an anonymous visitor logs in, their prior

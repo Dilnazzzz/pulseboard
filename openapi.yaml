@@ -4,8 +4,9 @@ info:
   version: 1.0.0
   description: >-
     Public HTTP API for sending product events to PulseBoard and stitching
-    anonymous visitors to known users. Events are validated, deduplicated by
-    idempotency key, and written to ClickHouse.
+    anonymous visitors to known users. Events are validated and written to
+    ClickHouse. A key that already landed is counted once. A key whose save
+    failed can be sent again.
 servers:
   - url: http://localhost:3000
     description: Local development
@@ -17,8 +18,9 @@ paths:
       summary: Ingest one event or a batch
       description: >-
         Accepts a single event or a batch of up to 50. A batch with an
-        `idempotencyKey` is deduplicated — replaying the same key returns
-        `duplicate` and inserts nothing.
+        `idempotencyKey` is saved once. Replaying a key that already landed
+        returns `duplicate` and inserts nothing. Replaying a key whose save
+        failed writes the events, then returns `accepted`.
       security:
         - bearerAuth: []
       requestBody:

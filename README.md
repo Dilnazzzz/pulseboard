@@ -1,8 +1,8 @@
-# PulseBoard — ClickHouse Analytics Dashboard (Mixpanel-lite)
+# PulseBoard
 
-![CI](https://github.com/Dilnazzzz/clickhouse-analytics/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/Dilnazzzz/pulseboard/actions/workflows/ci.yml/badge.svg)
 
-A minimal, production-ish product-analytics platform: ingest events through a validated API, store them in ClickHouse (with Postgres as the config plane), and explore DAU/WAU, top events, funnels, and a raw event stream in a Next.js dashboard.
+A morning briefing for a product. It says how many people used the app yesterday, where signup fell behind a normal day, whether a visitor who later made an account still counts as one person, and which reports never landed. Those sentences stay true when the app retries, when someone signs up, and as the history grows.
 
 ![Overview dashboard](docs/dashboard.png)
 
@@ -31,14 +31,14 @@ The ingest surface is documented in [`openapi.yaml`](openapi.yaml) (also served 
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/events` | ingest one event or a batch of ≤50, deduplicated by idempotency key (bearer auth) |
+| `POST /api/events` | ingest one event or a batch of ≤50. The same key is saved once. A failed save can be sent again; a save that already landed returns `duplicate` (bearer auth) |
 | `POST /api/identify` | stitch an `anonymousId` to a `userId` (bearer auth) |
 | `GET /api/health` | liveness + Postgres/ClickHouse readiness (200/503) for load balancers and uptime checks |
 | `GET /api/metrics` | ingest-pipeline metrics: event counts, acceptance rate |
 
 ### Identity stitching
 
-Events are immutable in ClickHouse, keyed by the id present at capture time (`user_id` if known, else `anonymous_id`). When a visitor logs in, `POST /api/identify` records `anonymous_id → user_id` in Postgres; analytics queries resolve the alias at read time (`lib/analytics/identity.ts`), so a person's pre-login and post-login events count as **one** actor — verified in `DAU`, `WAU`, and funnels — without rewriting history. Multi-hop alias chains flatten to their endpoint; the resolver is unit-tested and quote-escapes ids.
+Events stay as they were captured. When a visitor logs in, `POST /api/identify` records `anonymous_id → user_id` in Postgres and in a ClickHouse table. Counts join that table at read time, so a guest and their account are one person in the briefing, the funnel, and the person lookup. The query stays the same size as more people sign up.
 
 ## Quickstart
 
@@ -78,8 +78,8 @@ Table `events` (MergeTree, partition by `toYYYYMM(timestamp)` order by `(event_n
 
 ## Metrics Definitions
 
-- DAU: distinct users per day using `coalesce(user_id, anonymous_id)`
-- WAU: distinct users in a 7-day window using the same coalesce
+- People: distinct people per day after joining visitor ids to accounts. The home screen's "last 7 days" is the seven full UTC days ending this morning.
+- Repeats: a report whose key already landed is counted once. The briefing says how many times that happened in the last 7 days.
 
 ## Funnel Logic
 
@@ -113,12 +113,13 @@ If you'd rather run the steps individually instead of `npm run setup`:
 - `ch:setup` → run ClickHouse DDL
 - `test` → `vitest`
 
-## Screens (MVP)
+## Screens
 
-- Overview: DAU/WAU + top events
-- Events: top events table with date filters
-- Explorer: raw events, filters by event/user/anon
-- Funnels: list/create funnels, show conversion
+- Today: yesterday's people, repeats counted once, signup against a normal day, visitors who made an account, and reports that never landed (with Send again)
+- One person: look up an account or a visitor id and see both as one person
+- Actions: what people did most, each action counted once
+- Funnels: ordered steps and conversion
+- Reports: the list of reports still waiting, and Send again
 
 ## Tests
 
@@ -131,6 +132,8 @@ Run: `npm test`
 
 A few correctness details this project gets right, learned the hard way:
 
+- **A failed save used to look like a success.** The idempotency key was stored before ClickHouse confirmed the write, so a retry was told `duplicate` and the events were gone. A key is `duplicate` only after the rows have landed. A rejected or interrupted save stays on the Reports page and can be sent again. Event ids are derived from the key, and a retry skips ids already stored.
+- **People are counted from a daily table, joined to account links.** Yesterday and the last 7 days read `daily_actors` instead of scanning every raw event. A visitor id in that table resolves to their account at read time.
 - **ClickHouse `count()` is UInt64 → JSON string.** Aggregates come back as strings over the HTTP interface; they're coerced to numbers at the query boundary so summing top-N doesn't string-concatenate.
 - **`minIf(...)` over zero rows returns the epoch, not NULL.** A funnel step a user never fired would otherwise pass a `NOT NULL` check. Presence is tracked with explicit `maxIf(1, …)` flags, and step *i* requires the full ordered chain `ts1 ≤ … ≤ ts_i`.
 - **Client config.** `@clickhouse/client` 0.2.x takes `host` (a full URL), not `url` — the wrong key silently falls back to `localhost:8123`.
@@ -149,8 +152,8 @@ CI (`.github/workflows/ci.yml`) runs typecheck, unit tests, and a production bui
 - `docker compose up` starts Postgres + ClickHouse cleanly
 - `POST /api/events` accepts events and writes to ClickHouse
 - Duplicate `idempotencyKey` returns `duplicate` and does not double insert
-- Overview shows DAU/WAU + top events for a date range
-- Event Explorer shows raw events with filters
+- Today shows yesterday's people, signup against a normal day, and any report that never landed
+- One person looks up an account or a visitor and shows their actions
 - Funnels can be created and show conversion stats
 - Seed/demo generator creates enough activity to make charts meaningful
 - Tests pass (`npm test`)

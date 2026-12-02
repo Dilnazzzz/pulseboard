@@ -1,17 +1,12 @@
-import { prisma } from '@/lib/db/prisma'
-
-// Identity stitching. Events are written immutably to ClickHouse keyed by the
-// id present at capture time (user_id if known, else anonymous_id). When a
-// visitor later logs in, we don't rewrite history — we record an alias
-// (anonymous_id -> user_id) in Postgres and resolve it at query time, so an
-// analytics "actor" is the stitched identity, not the raw capture id.
+// A visitor and the account they later create are one person.
+// Events stay as they were captured. `identity_aliases` in ClickHouse records
+// visitor -> account, and every count joins that table at read time.
+// The join stays one statement no matter how many people have signed in.
 
 export type AliasMap = Map<string, string>
 
-/** Resolve a raw capture id to its canonical actor via the alias map. */
+/** Follow visitor -> account links to the final account. Cycles stop. */
 export function resolveActor(rawId: string, aliases: AliasMap): string {
-  // Follow the chain in case aliases point through intermediate ids, guarding
-  // against cycles.
   const seen = new Set<string>()
   let id = rawId
   while (aliases.has(id) && !seen.has(id)) {
@@ -21,27 +16,24 @@ export function resolveActor(rawId: string, aliases: AliasMap): string {
   return id
 }
 
-/**
- * Build a ClickHouse SQL expression that maps the raw capture id to its
- * canonical actor using `transform(...)`. Anonymous ids with an alias collapse
- * to the user id; everything else passes through. Ids are single-quote-escaped.
- */
-export function actorExpr(aliases: AliasMap): string {
-  const raw = `coalesce(user_id, anonymous_id)`
-  if (aliases.size === 0) return raw
-  const esc = (s: string) => `'${s.replace(/'/g, "''")}'`
-  // Resolve each source fully so multi-hop chains flatten to their endpoint.
-  const froms: string[] = []
-  const tos: string[] = []
-  for (const [from] of aliases) {
-    froms.push(esc(from))
-    tos.push(esc(resolveActor(from, aliases)))
-  }
-  return `transform(${raw}, [${froms.join(', ')}], [${tos.join(', ')}], ${raw})`
-}
+/** Person id on an events row joined to `identity_aliases` as `id`. */
+export const ACTOR_SQL = 'coalesce(nullIf(id.user_id, \'\'), e.user_id, e.anonymous_id)'
 
-/** Load the full alias map from Postgres (capped to keep query size bounded). */
-export async function getAliasMap(limit = 5000): Promise<AliasMap> {
-  const rows = await prisma.identityAlias.findMany({ take: limit, select: { anonymousId: true, userId: true } })
-  return new Map(rows.map((r) => [r.anonymousId, r.userId]))
-}
+export const EVENTS_IDENTITY_JOIN = `
+LEFT JOIN (
+  SELECT anonymous_id, argMax(user_id, updated_at) AS user_id
+  FROM identity_aliases
+  GROUP BY anonymous_id
+) AS id ON e.anonymous_id = id.anonymous_id
+`
+
+/** Person id on a daily_actors row joined the same way. */
+export const DAILY_ACTOR_SQL = 'coalesce(nullIf(id.user_id, \'\'), d.actor_id)'
+
+export const DAILY_IDENTITY_JOIN = `
+LEFT JOIN (
+  SELECT anonymous_id, argMax(user_id, updated_at) AS user_id
+  FROM identity_aliases
+  GROUP BY anonymous_id
+) AS id ON d.actor_id = id.anonymous_id
+`

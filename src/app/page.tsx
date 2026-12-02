@@ -1,61 +1,57 @@
 export const dynamic = 'force-dynamic'
 
-import { getDAU, getTopEvents, getWAU } from '@/lib/analytics/queries'
+import { loadBriefing } from '@/lib/briefing/load'
+import { resentSentence } from '@/lib/briefing/copy'
+import { resendAll } from '@/app/reports/actions'
 
-function range(days: number) {
-  const to = new Date()
-  const from = new Date(to.getTime() - days * 24 * 60 * 60 * 1000)
-  return { from, to }
+function first(v: string | string[] | undefined): string | undefined {
+  return Array.isArray(v) ? v[0] : v
 }
 
-export default async function OverviewPage() {
-  const r7 = range(7)
-  const [dauRows, wau, top] = await Promise.all([
-    getDAU(r7),
-    getWAU(r7),
-    getTopEvents({ ...r7, limit: 5 })
-  ])
-
-  const dauToday = dauRows.at(-1)?.dau ?? 0
-  const total7d = top.reduce((acc, r) => acc + r.cnt, 0)
+export default async function TodayPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>
+}) {
+  const sp = await searchParams
+  const briefing = await loadBriefing()
+  const sent = Number(first(sp.sent) || 0)
+  const unsent = Number(first(sp.unsent) || 0)
+  const justSent = resentSentence(sent, unsent)
 
   return (
-    <div className="space-y-6">
-      <h2 className="text-xl font-medium">Overview (last 7 days)</h2>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="rounded border p-4">
-          <div className="text-sm text-gray-500">DAU (today)</div>
-          <div className="text-2xl font-semibold">{dauToday}</div>
-        </div>
-        <div className="rounded border p-4">
-          <div className="text-sm text-gray-500">WAU (last 7d)</div>
-          <div className="text-2xl font-semibold">{wau}</div>
-        </div>
-        <div className="rounded border p-4">
-          <div className="text-sm text-gray-500">Total events (top-5 sum)</div>
-          <div className="text-2xl font-semibold">{total7d}</div>
-        </div>
+    <div className="max-w-3xl space-y-8">
+      <div>
+        <p className="text-sm text-gray-500">{briefing.dayLabel}</p>
+        <h2 className="mt-2 text-2xl font-semibold leading-snug">{briefing.peopleSentence}</h2>
+        <p className="mt-3 text-lg text-gray-800">{briefing.duplicateSentence}</p>
       </div>
 
-      <div>
-        <h3 className="text-lg font-medium mb-2">Top events</h3>
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-gray-600">
-              <th className="py-2">Event</th>
-              <th className="py-2">Count</th>
-            </tr>
-          </thead>
-          <tbody>
-            {top.map((t) => (
-              <tr key={t.event_name} className="border-t">
-                <td className="py-2">{t.event_name}</td>
-                <td className="py-2">{t.cnt}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <p className="text-lg leading-relaxed">{briefing.funnelSentence}</p>
+      <p className="text-lg leading-relaxed">{briefing.identitySentence}</p>
+
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded border p-4">
+        <div>
+          <p className="text-lg">{briefing.failedSentence}</p>
+          {justSent ? <p className="mt-1 text-sm text-gray-600">{justSent}</p> : null}
+        </div>
+        {briefing.failedCount > 0 ? (
+          <form action={resendAll}>
+            <input type="hidden" name="next" value="/" />
+            <button type="submit" className="rounded bg-black px-3 py-2 text-sm text-white">
+              Send again
+            </button>
+          </form>
+        ) : null}
       </div>
+
+      <p className="text-sm text-gray-500">{briefing.weekSentence}</p>
+
+      <nav className="flex flex-wrap gap-4 text-sm">
+        <a className="underline" href="/explorer">Look up one person</a>
+        <a className="underline" href="/reports">Reports that never landed</a>
+        <a className="underline" href="/funnels">Where people stop</a>
+      </nav>
     </div>
   )
 }

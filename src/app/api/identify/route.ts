@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { prisma } from '@/lib/db/prisma'
 import { env } from '@/lib/env'
+import { ensureClickHouse } from '@/lib/clickhouse/ensure'
+import { insertAlias } from '@/lib/clickhouse/events'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,6 +44,17 @@ export async function POST(req: NextRequest) {
     update: { userId },
     create: { anonymousId, userId },
   })
+
+  try {
+    await ensureClickHouse()
+    await insertAlias(alias.anonymousId, alias.userId)
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'alias was not stored'
+    return NextResponse.json(
+      { error: 'The account link was saved and can be retried', detail },
+      { status: 502 },
+    )
+  }
 
   return NextResponse.json({ status: 'ok', anonymousId: alias.anonymousId, userId: alias.userId })
 }

@@ -33,7 +33,8 @@ export default async function FunnelsPage() {
 
   return (
     <div className="space-y-6">
-      <h2 className="text-xl font-medium">Funnels</h2>
+      <h2 className="text-xl font-medium">Where people stop</h2>
+      <p className="text-gray-700">A person only reaches a later step if they did the ones before it, in order.</p>
 
       <form action={createFunnel} className="rounded border p-4 space-y-2">
         <div className="text-sm font-medium">Create funnel</div>

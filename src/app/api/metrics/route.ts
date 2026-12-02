@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db/prisma'
 import { getClickHouseClient } from '@/lib/clickhouse/client'
+import { waitingWhere } from '@/lib/ingest/decide'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,8 +27,14 @@ export async function GET() {
 
   const ingestByStatus: Record<string, number> = {}
   for (const row of ingest) ingestByStatus[row.status] = row._count._all
-  const ingestTotal = Object.values(ingestByStatus).reduce((a, b) => a + b, 0)
   const accepted = ingestByStatus['ACCEPTED'] ?? 0
+  const rejected = ingestByStatus['REJECTED'] ?? 0
+  const finished = accepted + rejected
+  const waiting = await prisma.ingestRequest.count({ where: waitingWhere() })
+  const sinceDuplicates = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+  const duplicates = await prisma.ingestReceipt.count({
+    where: { outcome: 'duplicate', createdAt: { gte: sinceDuplicates } },
+  })
 
   return NextResponse.json({
     events: {
@@ -35,9 +42,11 @@ export async function GET() {
       last24h: Number(last24hRs[0]?.c ?? 0),
     },
     ingest: {
-      total: ingestTotal,
+      total: Object.values(ingestByStatus).reduce((a, b) => a + b, 0),
       byStatus: ingestByStatus,
-      acceptanceRate: ingestTotal > 0 ? accepted / ingestTotal : 1,
+      acceptanceRate: finished > 0 ? accepted / finished : 1,
+      waiting,
+      duplicatesLast7Days: duplicates,
     },
   })
 }

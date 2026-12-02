@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { newEventId } from '@/lib/ingest/eventId'
 
 const nameRegex = /^[a-z0-9_\.:-]+$/
 
@@ -36,10 +37,10 @@ export type NormalizedEvent = {
   ingest_idempotency_key: string | null
 }
 
-export function normalizeEvent(input: IngestEventInput, idempotencyKey?: string): NormalizedEvent {
+export function normalizeEvent(input: IngestEventInput, idempotencyKey?: string, index = 0): NormalizedEvent {
   const ts = input.timestamp ? new Date(input.timestamp) : new Date()
   return {
-    event_id: globalThis.crypto?.randomUUID?.() ? globalThis.crypto.randomUUID() : require('crypto').randomUUID(),
+    event_id: newEventId(idempotencyKey, index),
     event_name: input.eventName,
     timestamp: new Date(ts.toISOString()), // ensure UTC
     user_id: input.userId ?? null,
